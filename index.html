@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GUIMETRA ERP - Gestion BTP</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Outfit', sans-serif; background-color: #f8fafc; color: #1e293b; }
+        .sidebar-active { background: linear-gradient(90deg, #1e40af 0%, #1e3a8a 100%); color: white; border-radius: 12px; box-shadow: 0 4px 15px rgba(30, 64, 175, 0.3); }
+        .logo-gradient { background: linear-gradient(135deg, #1e40af 0%, #3b82f6 100%); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+        
+        @media print { 
+            .no-print { display: none !important; } 
+            .print-area { display: block !important; position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: white; z-index: 9999; padding: 0; } 
+            body { background: white; }
+        }
+        
+        .hide-scrollbar::-webkit-scrollbar { display: none; }
+        .glass-card { background: rgba(255, 255, 255, 0.8); backdrop-filter: blur(10px); border: 1px solid rgba(226, 232, 240, 0.5); }
+        .btn-primary { background: #1e40af; color: white; transition: all 0.2s; }
+        .btn-primary:hover { background: #1e3a8a; transform: translateY(-1px); }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, addDoc, onSnapshot, query, doc, deleteDoc, updateDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Configuration extraite de votre capture d'écran IMG_3037.jpg
+        const firebaseConfig = {
+            apiKey: "AIzaSyAC8FPE55zBg06Tjj-AE1DM6QohfAjmGHI",
+            authDomain: "gestion-stock-pro-696af.firebaseapp.com",
+            projectId: "gestion-stock-pro-696af",
+            storageBucket: "gestion-stock-pro-696af.firebasestorage.app",
+            messagingSenderId: "100191592139",
+            appId: "1:100191592139:web:3e764a85f58e11b9cdc54e"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+        const appId = 'gestion-stock-pro-696af';
+
+        window.guimetra = { db, auth, appId, collection, addDoc, onSnapshot, query, doc, deleteDoc, updateDoc, signInAnonymously, onAuthStateChanged };
+    </script>
+
+    <script type="text/babel">
+        const { useState, useEffect, useMemo } = React;
+
+        const App = () => {
+            const [view, setView] = useState('dashboard');
+            const [user, setUser] = useState(null);
+            const [isLocalMode, setIsLocalMode] = useState(false);
+            const [data, setData] = useState({ products: [], clients: [], vendors: [], sales: [], employees: [], purchases: [] });
+            const [loading, setLoading] = useState(true);
+
+            useEffect(() => {
+                const { auth, signInAnonymously, onAuthStateChanged, onSnapshot, collection, db, appId } = window.guimetra;
+                
+                // Tentative d'authentification avec secours local en cas d'erreur de config
+                const init = async () => {
+                    try {
+                        await signInAnonymously(auth);
+                    } catch (err) {
+                        console.warn("Firebase Auth Error: Passage en mode local sans cloud.", err);
+                        setIsLocalMode(true);
+                        setLoading(false);
+                    }
+                };
+
+                init();
+
+                const unsubscribe = onAuthStateChanged(auth, (u) => {
+                    if (u) {
+                        setUser(u);
+                        setIsLocalMode(false);
+                        const collections = ['products', 'clients', 'vendors', 'sales', 'employees', 'purchases'];
+                        collections.forEach(colName => {
+                            const q = collection(db, 'artifacts', appId, 'users', u.uid, colName);
+                            onSnapshot(q, (snap) => {
+                                setData(prev => ({ ...prev, [colName]: snap.docs.map(d => ({id: d.id, ...d.data()})) }));
+                            }, (err) => console.error(`Erreur ${colName}:`, err));
+                        });
+                        setLoading(false);
+                    }
+                });
+
+                return () => unsubscribe();
+            }, []);
+
+            const addData = async (colName, obj) => {
+                if (isLocalMode) {
+                    const newItem = { id: Date.now().toString(), ...obj, createdAt: Date.now() };
+                    setData(prev => ({ ...prev, [colName]: [...prev[colName], newItem] }));
+                    return;
+                }
+                const { db, addDoc, collection, appId } = window.guimetra;
+                try {
+                    await addDoc(collection(db, 'artifacts', appId, 'users', user.uid, colName), {
+                        ...obj,
+                        createdAt: Date.now()
+                    });
+                } catch (e) {
+                    alert("Erreur Cloud. Données non sauvegardées. Activez 'Anonymous Auth' dans Firebase.");
+                }
+            };
+
+            const deleteData = async (colName, id) => {
+                if(!confirm("Supprimer cet élément ?")) return;
+                if (isLocalMode) {
+                    setData(prev => ({ ...prev, [colName]: prev[colName].filter(x => x.id !== id) }));
+                    return;
+                }
+                const { db, doc, deleteDoc, appId } = window.guimetra;
+                await deleteDoc(doc(db, 'artifacts', appId, 'users', user.uid, colName, id));
+            };
+
+            const Sidebar = () => (
+                <div className="w-72 bg-white border-r border-slate-200 h-screen flex flex-col fixed left-0 top-0 z-50 no-print">
+                    <div className="p-8 border-b border-slate-50">
+                        <div className="flex items-center gap-3">
+                            <div className="w-12 h-12 bg-blue-600 rounded-xl flex items-center justify-center shadow-lg shadow-blue-200">
+                                <span className="text-white font-black text-xl">G</span>
+                            </div>
+                            <div>
+                                <h1 className="font-black text-xl tracking-tighter text-slate-900 leading-none">GUIMETRA</h1>
+                                <p className="text-[10px] font-bold text-blue-600 uppercase tracking-widest mt-1">Construction</p>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <nav className="flex-1 overflow-y-auto p-4 space-y-2 mt-4 hide-scrollbar">
+                        {[
+                            {id: 'dashboard', icon: '🏠', label: 'Vue d\'ensemble'},
+                            {id: 'products', icon: '🏗️', label: 'Stock Matériaux'},
+                            {id: 'sales', icon: '📈', label: 'Ventes & Factures'},
+                            {id: 'purchases', icon: '🛒', label: 'Achats Fournisseurs'},
+                            {id: 'employees', icon: '👥', label: 'Ressources Humaines'},
+                            {id: 'clients', icon: '🤝', label: 'Portefeuille Clients'},
+                        ].map(m => (
+                            <button 
+                                key={m.id}
+                                onClick={() => setView(m.id)}
+                                className={`w-full text-left px-4 py-3.5 flex items-center gap-4 transition-all text-sm font-semibold ${view === m.id ? 'sidebar-active' : 'text-slate-500 hover:bg-slate-50 rounded-xl'}`}
+                            >
+                                <span className="text-xl">{m.icon}</span>
+                                {m.label}
+                            </button>
+                        ))}
+                    </nav>
+
+                    <div className="p-6 bg-slate-50 m-4 rounded-2xl border border-slate-100">
+                        <div className="flex items-center gap-3 mb-2">
+                            <div className={`w-3 h-3 rounded-full ${isLocalMode ? 'bg-amber-400' : 'bg-green-500'}`}></div>
+                            <span className="text-[10px] font-bold text-slate-500 uppercase">{isLocalMode ? 'Mode Local (No Cloud)' : 'Connecté au Cloud'}</span>
+                        </div>
+                        <p className="text-[10px] text-slate-400 font-mono overflow-hidden whitespace-nowrap overflow-ellipsis">ID: {user ? user.uid : 'Session invité'}</p>
+                    </div>
+                </div>
+            );
+
+            const Dashboard = () => {
+                const totalStock = data.products.reduce((acc, p) => acc + (p.stock * p.sell), 0);
+                return (
+                    <div className="space-y-8 animate-in fade-in duration-500">
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                            <div className="bg-white p-6 rounded-3xl shadow-sm border border-slate-100 relative overflow-hidden group">
+                                <div className="absolute right-0 top-0 w-24 h-24 bg-blue-50 rounded-full -mr-12 -mt-12 group-hover:scale-110 transition-transform"></div>
+                                <p className="text-slate-400 text-xs font-bold uppercase tracking-wider mb-1">Valeur Stock Vente</p>
+                                <h3 className="text-3xl font-black text-slate-900">{totalStock.toLocaleString()} <span className="text-sm font-normal text-slate-400">GNF</span></h3>
+                                <div className="mt-4 flex items-center gap-2 text-xs font-bold text-green-600">
+                                    <span className="bg-green-100 px-2 py-1 rounded">↑ Actif</span>
+                                    <span>{data.products.length} Articles</span>
+                                </div>
+                            </div>
+                            
+                            <div className="bg-white p-6 rounded-3xl shadow-sm border border-slate-100">
+                                <p className="text-slate-400 text-xs font-bold uppercase tracking-wider mb-1">Alertes Stock</p>
+                                <h3 className="text-3xl font-black text-red-600">{data.products.filter(p => p.stock < 5).length}</h3>
+                                <p className="text-xs text-slate-400 mt-4">Articles sous le seuil critique</p>
+                            </div>
+
+                            <div className="bg-blue-600 p-6 rounded-3xl shadow-xl text-white">
+                                <p className="text-blue-200 text-xs font-bold uppercase tracking-wider mb-1">Devis en attente</p>
+                                <h3 className="text-3xl font-black">12</h3>
+                                <button onClick={() => setView('sales')} className="mt-4 text-[10px] bg-white/20 px-3 py-1.5 rounded-full font-bold uppercase hover:bg-white/30 transition-colors">Gérer les devis</button>
+                            </div>
+                        </div>
+
+                        <div className="bg-white rounded-3xl border border-slate-100 shadow-sm overflow-hidden">
+                            <div className="p-6 border-b border-slate-50 flex justify-between items-center">
+                                <h3 className="font-black text-slate-800 uppercase tracking-tighter">Mouvements Récents</h3>
+                                <span className="text-xs font-bold text-blue-600 bg-blue-50 px-3 py-1 rounded-full">Dernières 24h</span>
+                            </div>
+                            <div className="p-12 text-center">
+                                <div className="text-4xl mb-4">📊</div>
+                                <p className="text-slate-400 text-sm font-medium">Aucun mouvement de stock enregistré aujourd'hui.</p>
+                            </div>
+                        </div>
+                    </div>
+                );
+            };
+
+            const ProductManager = () => {
+                const handleSubmit = (e) => {
+                    e.preventDefault();
+                    const f = e.target;
+                    addData('products', {
+                        name: f.name.value,
+                        ref: f.ref.value,
+                        type: f.type.value,
+                        sell: Number(f.sell.value),
+                        stock: Number(f.stock.value)
+                    });
+                    f.reset();
+                };
+
+                return (
+                    <div className="space-y-6">
+                        <div className="bg-white p-8 rounded-3xl shadow-sm border border-slate-100">
+                            <h3 className="font-black text-slate-800 mb-6 uppercase tracking-tight">Ajouter au Stock</h3>
+                            <form onSubmit={handleSubmit} className="grid grid-cols-1 md:grid-cols-5 gap-4">
+                                <div className="md:col-span-2">
+                                    <label className="text-[10px] font-bold text-slate-400 uppercase mb-1 block ml-1">Article</label>
+                                    <input name="name" placeholder="ex: Tôle BAC Bleue 0.35" className="w-full bg-slate-50 border-none p-3 rounded-xl focus:ring-2 focus:ring-blue-600 transition-all font-semibold" required />
+                                </div>
+                                <div>
+                                    <label className="text-[10px] font-bold text-slate-400 uppercase mb-1 block ml-1">Prix Vente</label>
+                                    <input name="sell" type="number" placeholder="GNF" className="w-full bg-slate-50 border-none p-3 rounded-xl focus:ring-2 focus:ring-blue-600 transition-all font-semibold" required />
+                                </div>
+                                <div>
+                                    <label className="text-[10px] font-bold text-slate-400 uppercase mb-1 block ml-1">Quantité</label>
+                                    <input name="stock" type="number" placeholder="Qté" className="w-full bg-slate-50 border-none p-3 rounded-xl focus:ring-2 focus:ring-blue-600 transition-all font-semibold" required />
+                                </div>
+                                <div className="flex items-end">
+                                    <input type="hidden" name="ref" value={`GUIM-${Math.floor(Math.random()*1000)}`} />
+                                    <input type="hidden" name="type" value="Materiaux" />
+                                    <button className="w-full btn-primary py-3 rounded-xl font-bold text-sm shadow-lg shadow-blue-100">VALIDER</button>
+                                </div>
+                            </form>
+                        </div>
+
+                        <div className="bg-white rounded-3xl shadow-sm overflow-hidden border border-slate-100">
+                            <table className="w-full text-left">
+                                <thead className="bg-slate-50/50 text-slate-400 uppercase font-bold text-[10px] tracking-widest">
+                                    <tr>
+                                        <th className="p-6">Produit / Désignation</th>
+                                        <th className="p-6">Prix de Vente</th>
+                                        <th className="p-6">Stock Dispo</th>
+                                        <th className="p-6 text-right">Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-50">
+                                    {data.products.length === 0 ? 
+                                        <tr><td colSpan="4" className="p-16 text-center text-slate-300 italic font-medium">Votre inventaire est vide.</td></tr> :
+                                        data.products.map(p => (
+                                            <tr key={p.id} className="hover:bg-slate-50/50 transition-colors">
+                                                <td className="p-6">
+                                                    <div className="font-bold text-slate-800">{p.name}</div>
+                                                    <div className="text-[10px] font-mono text-slate-400">{p.ref}</div>
+                                                </td>
+                                                <td className="p-6 font-black text-slate-900">{Number(p.sell).toLocaleString()} <span className="text-[10px] text-slate-400">GNF</span></td>
+                                                <td className="p-6">
+                                                    <span className={`px-3 py-1 rounded-full text-[10px] font-black uppercase ${p.stock < 5 ? 'bg-red-100 text-red-600' : 'bg-blue-100 text-blue-600'}`}>
+                                                        {p.stock} Unités
+                                                    </span>
+                                                </td>
+                                                <td className="p-6 text-right">
+                                                    <button onClick={()=>deleteData('products', p.id)} className="text-slate-300 hover:text-red-500 transition-colors">
+                                                        <span className="text-lg">🗑️</span>
+                                                    </button>
+                                                </td>
+                                            </tr>
+                                        ))
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                );
+            };
+
+            const SalesManager = () => {
+                const [items, setItems] = useState([{desc: '', qty: 1, pu: 0}]);
+                const [client, setClient] = useState('');
+                const total = items.reduce((a, b) => a + (b.qty * b.pu), 0);
+
+                const addItem = () => setItems([...items, {desc: '', qty: 1, pu: 0}]);
+                const update = (idx, field, val) => {
+                    const next = [...items];
+                    next[idx][field] = val;
+                    setItems(next);
+                };
+
+                return (
+                    <div className="max-w-4xl mx-auto space-y-6">
+                        <div className="no-print flex justify-between items-center bg-white p-6 rounded-3xl shadow-sm border border-slate-100">
+                            <div>
+                                <h3 className="font-black text-slate-800 uppercase tracking-tight">Générateur de Factures</h3>
+                                <p className="text-xs text-slate-400">Modèle officiel GUIMETRA CONSTRUCTION</p>
+                            </div>
+                            <button onClick={()=>window.print()} className="btn-primary px-6 py-3 rounded-2xl font-bold flex items-center gap-2 shadow-lg shadow-blue-100">
+                                <span>🖨️</span> IMPRIMER / PDF
+                            </button>
+                        </div>
+
+                        <div className="print-area bg-white p-12 shadow-2xl rounded-sm text-slate-900 min-h-[1000px] flex flex-col">
+                            <div className="flex justify-between items-start border-b-8 border-blue-600 pb-10 mb-12">
+                                <div className="flex gap-4 items-center">
+                                    <div className="w-16 h-16 bg-blue-600 flex items-center justify-center rounded-2xl text-white text-3xl font-black">G</div>
+                                    <div>
+                                        <h1 className="text-4xl font-black tracking-tighter">GUIMETRA</h1>
+                                        <p className="text-blue-600 font-bold uppercase tracking-[0.4em] text-[10px]">Construction & BTP</p>
+                                        <div className="mt-4 text-[10px] text-slate-500 font-bold space-y-1">
+                                            <p>📍 Conakry, Guinée (Kipé)</p>
+                                            <p>📞 +224 623 55 98 62</p>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div className="text-right">
+                                    <div className="bg-slate-900 text-white px-6 py-2 rounded-lg mb-6 inline-block">
+                                        <h2 className="text-xl font-black uppercase tracking-widest">Facture / Devis</h2>
+                                    </div>
+                                    <p className="font-mono text-slate-400 text-xs mb-2 italic">Date: {new Date().toLocaleDateString()}</p>
+                                    <input value={client} onChange={e=>setClient(e.target.value)} placeholder="DOIT : Client / Projet" className="text-right font-black text-2xl w-full outline-none border-none placeholder:text-slate-200" />
+                                </div>
+                            </div>
+
+                            <div className="flex-1">
+                                <table className="w-full">
+                                    <thead>
+                                        <tr className="bg-slate-100 text-[10px] uppercase font-black tracking-widest text-slate-500">
+                                            <th className="p-4 text-left">Désignation des Matériaux / Services</th>
+                                            <th className="p-4 text-center w-24">Quantité</th>
+                                            <th className="p-4 text-right w-40">Prix Unitaire</th>
+                                            <th className="p-4 text-right w-40">Total (GNF)</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-100">
+                                        {items.map((it, i) => (
+                                            <tr key={i} className="group">
+                                                <td className="p-4 font-bold text-slate-800">
+                                                    <input value={it.desc} onChange={e=>update(i,'desc',e.target.value)} className="w-full outline-none bg-transparent" placeholder="Description de l'article..." />
+                                                </td>
+                                                <td className="p-4">
+                                                    <input type="number" value={it.qty} onChange={e=>update(i,'qty',Number(e.target.value))} className="w-full text-center outline-none bg-transparent font-bold" />
+                                                </td>
+                                                <td className="p-4">
+                                                    <input type="number" value={it.pu} onChange={e=>update(i,'pu',Number(e.target.value))} className="w-full text-right outline-none bg-transparent font-bold" />
+                                                </td>
+                                                <td className="p-4 text-right font-black text-blue-700">{(it.qty * it.pu).toLocaleString()}</td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                                <button onClick={addItem} className="no-print mt-4 text-[10px] font-black text-blue-600 uppercase bg-blue-50 px-4 py-2 rounded-full hover:bg-blue-100 transition-colors">+ Ajouter une ligne</button>
+                            </div>
+
+                            <div className="mt-12 flex justify-end">
+                                <div className="w-96 space-y-3">
+                                    <div className="flex justify-between px-4 text-slate-400 text-sm font-bold uppercase">
+                                        <span>Sous-total</span>
+                                        <span>{total.toLocaleString()} GNF</span>
+                                    </div>
+                                    <div className="flex justify-between bg-blue-600 p-6 rounded-2xl text-white shadow-xl shadow-blue-100">
+                                        <span className="font-black uppercase tracking-widest text-xs self-center">Net à Payer</span>
+                                        <span className="text-3xl font-black">{total.toLocaleString()} <span className="text-sm font-normal opacity-70">GNF</span></span>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div className="mt-20 border-t-2 border-slate-100 pt-10 grid grid-cols-2 gap-20">
+                                <div className="text-center">
+                                    <p className="text-[10px] font-black text-slate-300 uppercase mb-16 tracking-widest">Le Client (Signature)</p>
+                                    <div className="border-b border-dashed border-slate-200 w-40 mx-auto"></div>
+                                </div>
+                                <div className="text-center">
+                                    <p className="text-[10px] font-black text-blue-600 uppercase mb-16 tracking-widest">GUIMETRA (Cachet & Signature)</p>
+                                    <div className="border-b border-dashed border-slate-200 w-40 mx-auto"></div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                );
+            };
+
+            if (loading) return (
+                <div className="h-screen flex flex-col items-center justify-center bg-slate-50">
+                    <div className="w-16 h-16 border-4 border-blue-600 border-t-transparent rounded-full animate-spin mb-4"></div>
+                    <p className="text-slate-400 font-bold text-[10px] tracking-[0.3em] uppercase animate-pulse">Synchronisation Cloud...</p>
+                </div>
+            );
+
+            return (
+                <div className="flex min-h-screen">
+                    <Sidebar />
+                    <main className="ml-72 flex-1 p-10 max-w-7xl">
+                        <header className="flex justify-between items-center mb-10 no-print">
+                            <div>
+                                <h2 className="text-3xl font-black text-slate-900 tracking-tighter uppercase">
+                                    {view === 'dashboard' ? 'Tableau de Bord' : view === 'products' ? 'Gestion du Stock' : 'Édition Facture'}
+                                </h2>
+                                <p className="text-slate-400 text-xs font-bold mt-1 uppercase tracking-widest">Guinée • Conakry • Kipé</p>
+                            </div>
+                            <div className="flex items-center gap-4">
+                                <div className="text-right">
+                                    <p className="font-black text-slate-900 leading-none">Admin Guimetra</p>
+                                    <p className="text-[10px] text-green-500 font-bold uppercase mt-1">Directeur Général</p>
+                                </div>
+                                <div className="w-12 h-12 bg-slate-200 rounded-2xl overflow-hidden border-2 border-white shadow-sm">
+                                    <img src="https://api.dicebear.com/7.x/avataaars/svg?seed=admin" alt="avatar" />
+                                </div>
+                            </div>
+                        </header>
+                        
+                        {view === 'dashboard' && <Dashboard />}
+                        {view === 'products' && <ProductManager />}
+                        {view === 'sales' && <SalesManager />}
+                        
+                        {['clients', 'vendors', 'purchases', 'employees'].includes(view) && (
+                            <div className="bg-white p-24 text-center rounded-[40px] border border-slate-100 shadow-sm">
+                                <div className="text-5xl mb-6">⚙️</div>
+                                <h3 className="text-xl font-black text-slate-800 uppercase mb-2 tracking-tighter">Module {view} en maintenance</h3>
+                                <p className="text-slate-400 text-sm font-medium">Nous optimisons cette section pour votre entreprise.</p>
+                            </div>
+                        )}
+                    </main>
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
